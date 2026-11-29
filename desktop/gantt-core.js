@@ -216,6 +216,11 @@ var TERMINAL_STATUSES = ["done", "archived"];
 function isTerminal(status) {
   return TERMINAL_STATUSES.indexOf(status) !== -1;
 }
+function archiveNeedsHandoff(task) {
+  if (!task) return true;
+  if (task.status === "done" || task.status === "archived") return false;
+  return !String(task.result || "").trim();
+}
 function descendantsOf(tasks, rootId) {
   const adj = /* @__PURE__ */ new Map();
   for (const t of tasks) adj.set(t.id, t.children || []);
@@ -584,6 +589,7 @@ export {
   TREE_SQUARE,
   ZOOM_PCT_MAX,
   ZOOM_PCT_MIN,
+  archiveNeedsHandoff,
   attachmentMime,
   barRange,
   buildRows,

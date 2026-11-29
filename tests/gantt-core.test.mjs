@@ -1097,3 +1097,14 @@ test('the period window keeps what its bar touches and drops what it does not', 
   assert.equal(core.withinPeriod(old, now, null), true)
   assert.equal(core.withinPeriod(old, now, 0), true)
 })
+
+
+// ── archiving needs a handoff the core will accept (issue #27) ────────────────
+test('archive needs a pin unless the card can prove its handoff', () => {
+  assert.equal(core.archiveNeedsHandoff(null), true)
+  assert.equal(core.archiveNeedsHandoff({ status: 'todo', result: '' }), true)
+  assert.equal(core.archiveNeedsHandoff({ status: 'blocked', result: '   ' }), true)
+  assert.equal(core.archiveNeedsHandoff({ status: 'blocked', result: 'shipped in #42' }), false)
+  assert.equal(core.archiveNeedsHandoff({ status: 'done', result: null }), false)
+  assert.equal(core.archiveNeedsHandoff({ status: 'archived' }), false)
+})
