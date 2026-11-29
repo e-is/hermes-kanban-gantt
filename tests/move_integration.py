@@ -74,7 +74,9 @@ assert att_task == parent and att_name == 'notes.txt', rows
 assert Path(att_path).is_absolute(), att_path
 assert Path(att_path).is_file(), f"target stored_path is not a file: {att_path}"
 assert Path(att_path).read_text() == 'attachment content', att_path
-assert Path(att_path) == att.resolve(), f"stored_path {att_path} != the copied blob {att.resolve()}"
+# Resolve both sides: macOS puts the temp dir under /var, a symlink to /private/var,
+# so the row's path and the blob's resolved path differ by the prefix alone.
+assert Path(att_path).resolve() == att.resolve(), f"stored_path {att_path} != the copied blob {att.resolve()}"
 src_root, tgt_root = kb.attachments_root('src-board'), kb.attachments_root('tgt-board')
 assert str(tgt_root) in att_path and str(src_root) not in att_path, (
     f"stored_path still points into the source board: {att_path}")

@@ -767,6 +767,12 @@ def test_status_done_and_archive(client):
 
     r = http.patch(f"/tasks/{board['solo']}/status?board={board['slug']}",
                    json={"action": "archive"})
+    if r.status_code == 409:
+        # A core carrying the completion gate refuses a task that never had a handoff.
+        # The refusal has to say what to give it, and the pin has to be accepted.
+        assert "handoff" in r.json()["detail"] and "pin" in r.json()["detail"], r.json()
+        r = http.patch(f"/tasks/{board['solo']}/status?board={board['slug']}",
+                       json={"action": "archive", "pin": "never completed; archived by the test"})
     assert r.status_code == 200
 
     data = http.get(f"/gantt?board={board['slug']}").json()
@@ -1372,3 +1378,43 @@ def test_task_log_route_reads_the_log_the_core_writes(client):
 def test_task_log_route_404_for_an_unknown_task(client):
     http, board = client
     assert http.get(f"/tasks/t_nope/log?board={board['slug']}").status_code == 404
+
+
+def test_archive_passes_the_pin_and_explains_a_gated_refusal(client, monkeypatch):
+    """The completion gate must receive the drawer's pin, and its refusal must be legible.
+
+    The core installed here may predate the gate (its `archive_task` takes no `pin`), so
+    the gate is stood in: only the domain call is simulated — the refusal event and the
+    HTTP answer are the plugin's own code. Both halves matter: a plugin that dropped the
+    pin would keep every archive a 409 on a current core, and a bare "state/parent
+    gating" message would leave the reader with no way to know a handoff is the price.
+    """
+    from hermes_cli import kanban_db
+
+    http, board = client
+    real_archive = kanban_db.archive_task
+    pins: list = []
+
+    def gated_archive(conn, task_id, *, pin=None, signal_fn=None):
+        pins.append(pin)
+        if not pin:
+            conn.execute(
+                "INSERT INTO task_events (task_id, kind, payload, created_at)"
+                " VALUES (?, 'archive_blocked_no_handoff', '{}', strftime('%s','now'))",
+                (task_id,))
+            conn.commit()
+            return False
+        return real_archive(conn, task_id)
+
+    monkeypatch.setattr(kanban_db, "archive_task", gated_archive)
+
+    url = f"/tasks/{board['solo']}/status?board={board['slug']}"
+    r = http.patch(url, json={"action": "archive"})
+    assert r.status_code == 409
+    assert "handoff" in r.json()["detail"] and "pin" in r.json()["detail"], r.json()
+
+    r = http.patch(url, json={"action": "archive", "pin": "closed out by the reviewer"})
+    assert r.status_code == 200
+    assert pins == [None, "closed out by the reviewer"]
+    by_id = {t["id"]: t for t in http.get(f"/gantt?board={board['slug']}").json()["tasks"]}
+    assert by_id[board["solo"]]["archived"] is True

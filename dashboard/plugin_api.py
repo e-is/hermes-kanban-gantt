@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import base64
+import inspect
 import os
 import re
 import shutil
@@ -923,6 +924,7 @@ class StatusBody(BaseModel):
     summary: Optional[str] = None
     reason: Optional[str] = None
     target: Optional[str] = None   # for 'ready'/'todo' direct writes
+    pin: Optional[str] = None      # archive: the handoff a newer core's gate asks for
 
 
 # GANTT-6 action matrix — every transition routes through the domain layer.
@@ -953,7 +955,7 @@ def _apply_action(conn, kanban_db, action: str, task_id: str, payload: StatusBod
     if action == "reopen":
         return kanban_db.reopen_review_task(conn, task_id)
     if action == "archive":
-        return kanban_db.archive_task(conn, task_id)
+        return _archive(conn, kanban_db, task_id, payload)
     if action == "ready":
         # promote / return to ready: unblock if parked, else promote through the domain layer.
         # The previous draft imported _set_status_direct from hermes_cli.kanban_db, where it does
@@ -978,6 +980,50 @@ def _apply_action(conn, kanban_db, action: str, task_id: str, payload: StatusBod
     if action == "delete":
         return bool(kanban_db.delete_task(conn, task_id))
     raise ValueError(action)
+
+
+def _takes_kwarg(fn, name: str) -> bool:
+    """Whether `fn` accepts keyword `name` — decided from its signature, not by trying it.
+
+    The domain layer is whatever core the plugin is installed into: newer cores grew
+    `pin=` on `archive_task`, older ones reject the keyword outright. Passing it blind
+    would turn a supported action into a 500 on those cores.
+    """
+    try:
+        return name in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _archive(conn, kanban_db, task_id: str, payload: StatusBody) -> bool:
+    """Archive a task, giving a newer core's completion gate the pin it asks for.
+
+    Hermes core refuses `archive_task` unless the task carries a handoff (a completed
+    event with a substantive summary, or a stored result) or the caller names a pin.
+    The drawer sends the pin; the reason is the fallback, because a reader who typed why
+    they are archiving has already supplied the same evidence.
+    """
+    kwargs = {}
+    if _takes_kwarg(kanban_db.archive_task, "pin"):
+        pin = (payload.pin or payload.reason or "").strip() or None
+        kwargs["pin"] = pin
+    return bool(kanban_db.archive_task(conn, task_id, **kwargs))
+
+
+def _archive_blocked_without_handoff(conn, task_id: str) -> bool:
+    """Whether the core's gate just recorded an `archive_blocked_no_handoff` event.
+
+    The domain returns a bare False for every refusal, so the reason is read from the
+    event it writes. Any schema surprise answers False: the caller then keeps the
+    generic message rather than inventing one.
+    """
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM task_events WHERE task_id = ? AND kind = 'archive_blocked_no_handoff'"
+            " ORDER BY id DESC LIMIT 1", (task_id,)).fetchone()
+    except sqlite3.Error:
+        return False
+    return row is not None
 
 
 def _direct_status(conn, kanban_db, task_id: str, status: str) -> bool:
@@ -1025,10 +1071,12 @@ def change_status(task_id: str, payload: StatusBody, board: Optional[str] = Quer
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             raise
         if not ok:
-            raise HTTPException(
-                status_code=409,
-                detail=f"transition '{action}' refused for {task_id} (state/parent gating)",
-            )
+            detail = f"transition '{action}' refused for {task_id} (state/parent gating)"
+            if action == "archive" and _archive_blocked_without_handoff(conn, task_id):
+                # The core's completion gate: archiving needs evidence the work landed.
+                detail = (f"archive refused for {task_id}: this task has no handoff — "
+                          "complete it with a result or a summary first, or send a pin")
+            raise HTTPException(status_code=409, detail=detail)
         return {"ok": True, "task_id": task_id, "action": action}
     finally:
         conn.close()
