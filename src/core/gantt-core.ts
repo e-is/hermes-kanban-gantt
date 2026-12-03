@@ -320,6 +320,17 @@ export function statusIcon(status) {
 }
 // Terminal statuses: a parent in one of these does not gate its children.
 export const TERMINAL_STATUSES = ['done', 'archived'];
+/** Whether the reader's chosen time window narrows a view that has no timeline axis.
+ *
+ * The timeline's `period` is a window the reader scrolls through; there it is a zoom, not a
+ * filter. Only an explicit choice (a click on the period control) may narrow the list and the
+ * graph — a period *inferred* from the timeline's own scroll is a gesture, and carrying it into
+ * another view silently hides cards nobody asked to hide (issue #29: blocked cards showed while
+ * the parents they wait for vanished).
+ */
+export function periodNarrowsView(viewMode, period, explicitChoice) {
+  return period != null && Boolean(explicitChoice) && viewMode !== 'timeline';
+}
 export function isTerminal(status) {
   return TERMINAL_STATUSES.indexOf(status) !== -1;
 }

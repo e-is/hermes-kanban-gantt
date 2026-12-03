@@ -213,6 +213,9 @@ function statusIcon(status) {
   return STATUS_ICON[status] || "circle-large-outline";
 }
 var TERMINAL_STATUSES = ["done", "archived"];
+function periodNarrowsView(viewMode, period, explicitChoice) {
+  return period != null && Boolean(explicitChoice) && viewMode !== "timeline";
+}
 function isTerminal(status) {
   return TERMINAL_STATUSES.indexOf(status) !== -1;
 }
@@ -610,6 +613,7 @@ export {
   neighbourId,
   nowLineX,
   nowOffset,
+  periodNarrowsView,
   periodPxPerSec,
   periodScrollLeft,
   previewKind,

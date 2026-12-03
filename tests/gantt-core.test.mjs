@@ -1108,3 +1108,12 @@ test('archive needs a pin unless the card can prove its handoff', () => {
   assert.equal(core.archiveNeedsHandoff({ status: 'done', result: null }), false)
   assert.equal(core.archiveNeedsHandoff({ status: 'archived' }), false)
 })
+
+// ── a period narrows other views only when the reader chose it (issue #29) ─────
+test('the period filters the list and the graph only on an explicit choice', () => {
+  assert.equal(core.periodNarrowsView('timeline', 86400, true), false, 'the timeline IS the window')
+  assert.equal(core.periodNarrowsView('list', 86400, true), true)
+  assert.equal(core.periodNarrowsView('graph', 86400, true), true)
+  assert.equal(core.periodNarrowsView('list', 86400, false), false, 'a scrolled window is a gesture, not a filter')
+  assert.equal(core.periodNarrowsView('list', null, true), false)
+})

@@ -112,7 +112,7 @@ const ZOOM_MIN_FACTOR = 0.2
 
 
 import { graphNodes, graphEdges, layoutGraph, lineage as taskLineage, scopeIds, boardScope, scopeCounts, nearestInHalo, SCOPES, NODE_H, NODE_W } from './core/graph-core.ts'
-import { barRange, taskBars, withinPeriod, shortId, matchesSearch, buildRows, treeRows, treeMarks, TREE_INSET, computeDomain, ticks, tickUnit, statusTone, statusIcon, relationsOf, dropCandidates, resolveBoardSlug, isMissingBoardError, DAY, MIN_BAR, lastActivity, relativeAge, hourTickPlan, nowOffset, nowLineX, wheelZoomFactor, maxZoom, clampZoom, runTone, titleParts, PERIOD_TOLERANCE, periodPxPerSec, periodScrollLeft, visibleWindow, matchPeriod, ZOOM_PCT_MIN, ZOOM_PCT_MAX, clampZoomPct, zoomFactorFromPct, zoomPctFromFactor, previewKind, attachmentMime, wheelIntent, neighbourId, hasAttachments, archiveNeedsHandoff } from './core/gantt-core.ts'
+import { barRange, taskBars, withinPeriod, shortId, matchesSearch, buildRows, treeRows, treeMarks, TREE_INSET, computeDomain, ticks, tickUnit, statusTone, statusIcon, relationsOf, dropCandidates, resolveBoardSlug, isMissingBoardError, DAY, MIN_BAR, lastActivity, relativeAge, hourTickPlan, nowOffset, nowLineX, wheelZoomFactor, maxZoom, clampZoom, runTone, titleParts, PERIOD_TOLERANCE, periodPxPerSec, periodScrollLeft, visibleWindow, matchPeriod, ZOOM_PCT_MIN, ZOOM_PCT_MAX, clampZoomPct, zoomFactorFromPct, zoomPctFromFactor, previewKind, attachmentMime, wheelIntent, neighbourId, hasAttachments, periodNarrowsView, archiveNeedsHandoff } from './core/gantt-core.ts'
 
 /** Turn a refused re-parent into a sentence. The bridge may only carry the HTTP
  *  status, so the domain's wording is matched when present and a generic
@@ -4510,6 +4510,10 @@ export function KanbanGanttPage() {
     if (!(zoom > 0) || !(calibrated > 0)) return null
     return Math.abs(zoom - calibrated) / calibrated <= 0.25 ? span : null
   })
+  // Whether that window is a FILTER or just the timeline's zoom. A period inferred from the
+  // timeline's scroll is a gesture: it must not hide cards in the list and the graph, where the
+  // reader never chose a window (issue #29). Only a click on the period control sets this.
+  const [periodChoice, setPeriodChoice] = useState(false)
   const listMode = viewMode === 'list'
   const whiteboardMode = viewMode === 'whiteboard'
   const handleViewMode = mode => {
@@ -4637,7 +4641,7 @@ export function KanbanGanttPage() {
     // it, which is the rule the timeline already draws by (`barRange`). The lineage modifier brings
     // the parents back, exactly as it does for the quick scope: ancestry is context, not a match.
     let periodHidden = 0
-    if (period != null && viewMode !== 'timeline') {
+    if (periodNarrowsView(viewMode, period, periodChoice)) {
       const nowS = Date.now() / 1000
       const kept = new Set()
       for (const t of visible) {
@@ -4672,7 +4676,7 @@ export function KanbanGanttPage() {
     const domain = computeDomain(visible)
     const allAssignees = Array.from(new Set(data.tasks.map(t => t.assignee).filter(Boolean))).sort()
     return { rows, domain, total: visible.length, tasks: visible, allAssignees, scopeHidden: scopeHidden + periodHidden, scopeCount }
-  }, [data, allTasks, showArchived, onlyAttachments, disabledStatuses, selectedAssignees, search, fold, openTaskId, viewMode, graphScope, graphLineage, period])
+  }, [data, allTasks, showArchived, onlyAttachments, disabledStatuses, selectedAssignees, search, fold, openTaskId, viewMode, graphScope, graphLineage, period, periodChoice])
 
   // The header toggle: if anything the user can collapse is open, collapse it all;
   // otherwise open everything. It walks the rows, so it acts on exactly the set
@@ -5334,9 +5338,13 @@ export function KanbanGanttPage() {
   }, [trackW, labelW, period])
 
   const handlePeriod = span => {
-    // Clicking the active value releases the view; the value stays remembered.
-    const next = period === span ? null : span
+    // Clicking the active value releases the view; the value stays remembered. "Active" is
+    // what the control SHOWS: in the list and the graph a window inferred from the timeline
+    // is not shown, so the first click there has to choose it, not release it.
+    const active = viewMode === 'timeline' ? period === span : periodChoice && period === span
+    const next = active ? null : span
     setPeriod(next)
+    setPeriodChoice(next != null)
     if (next != null) writePref('period', next)
   }
 
@@ -5480,7 +5488,9 @@ export function KanbanGanttPage() {
               // The time window, between the funnel and the search: it is a filter of the page's
               // own axis, so it sits with the filters — and it keeps its place in every view.
               jsx(PeriodSelector, {
-                value: period,
+                // Only a chosen window is shown as pressed outside the timeline: a period the
+                // reader scrolled past is the axis's state, not a filter of the list.
+                value: viewMode === 'timeline' || periodChoice ? period : null,
                 onChange: handlePeriod,
                 disabled: false
               }),
