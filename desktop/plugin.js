@@ -6365,6 +6365,9 @@ var STATUS_ICON = {
 function statusIcon(status) {
   return STATUS_ICON[status] || "circle-large-outline";
 }
+function periodNarrowsView(viewMode, period, explicitChoice) {
+  return period != null && Boolean(explicitChoice) && viewMode !== "timeline";
+}
 function archiveNeedsHandoff(task) {
   if (!task) return true;
   if (task.status === "done" || task.status === "archived") return false;
@@ -13049,6 +13052,7 @@ function KanbanGanttPage() {
     if (!(zoom > 0) || !(calibrated > 0)) return null;
     return Math.abs(zoom - calibrated) / calibrated <= 0.25 ? span : null;
   });
+  const [periodChoice, setPeriodChoice] = useState6(false);
   const listMode = viewMode === "list";
   const whiteboardMode = viewMode === "whiteboard";
   const handleViewMode = (mode) => {
@@ -13144,7 +13148,7 @@ function KanbanGanttPage() {
       visible = allTasks.filter((t) => kept.has(t.id));
     }
     let periodHidden = 0;
-    if (period != null && viewMode !== "timeline") {
+    if (periodNarrowsView(viewMode, period, periodChoice)) {
       const nowS = Date.now() / 1e3;
       const kept = /* @__PURE__ */ new Set();
       for (const t of visible) {
@@ -13174,7 +13178,7 @@ function KanbanGanttPage() {
     const domain2 = computeDomain(visible);
     const allAssignees = Array.from(new Set(data.tasks.map((t) => t.assignee).filter(Boolean))).sort();
     return { rows: rows2, domain: domain2, total: visible.length, tasks: visible, allAssignees, scopeHidden: scopeHidden + periodHidden, scopeCount };
-  }, [data, allTasks, showArchived, onlyAttachments, disabledStatuses, selectedAssignees, search, fold, openTaskId, viewMode, graphScope, graphLineage, period]);
+  }, [data, allTasks, showArchived, onlyAttachments, disabledStatuses, selectedAssignees, search, fold, openTaskId, viewMode, graphScope, graphLineage, period, periodChoice]);
   const handleToggleAll = () => {
     const parents = (derived?.rows || []).filter((r) => r.hasChildren);
     if (!parents.length) return;
@@ -13677,8 +13681,10 @@ function KanbanGanttPage() {
     if (Number.isFinite(scroll) && scroll > 0) el.scrollLeft = scroll;
   }, [trackW, labelW, period]);
   const handlePeriod = (span) => {
-    const next = period === span ? null : span;
+    const active = viewMode === "timeline" ? period === span : periodChoice && period === span;
+    const next = active ? null : span;
     setPeriod(next);
+    setPeriodChoice(next != null);
     if (next != null) writePref("period", next);
   };
   const grid = rows.map((row, idx) => jsx9(TaskRow, {
@@ -13804,7 +13810,9 @@ function KanbanGanttPage() {
                   // The time window, between the funnel and the search: it is a filter of the page's
                   // own axis, so it sits with the filters — and it keeps its place in every view.
                   jsx9(PeriodSelector, {
-                    value: period,
+                    // Only a chosen window is shown as pressed outside the timeline: a period the
+                    // reader scrolled past is the axis's state, not a filter of the list.
+                    value: viewMode === "timeline" || periodChoice ? period : null,
                     onChange: handlePeriod,
                     disabled: false
                   }),
