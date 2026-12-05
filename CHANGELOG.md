@@ -1,3 +1,42 @@
+## 1.14.0 — the views stop hiding cards, and an archive without a handoff explains itself
+
+Two reports with the same shape: a control that means one thing in one view was quietly doing
+something else in another.
+
+### The list and the graph were showing a subset (#29)
+
+The period control is the timeline's window — a zoom. But `handleScroll` and `evaluateZoom` also
+*infer* a period whenever the visible slice of the timeline matches a shortcut, and that value was
+applied as a **filter** in the list and the graph, where no axis exists. Panning the timeline was
+therefore enough to hide cards from the other views: the oldest went first, which is why the parents
+of blocked cards vanished while the blocked cards stayed. The timeline kept showing everything,
+Refresh refetched the same window and changed nothing, and only moving the timeline until no
+shortcut matched brought the cards back — the "switch between views several times" in the report.
+
+`periodNarrowsView(viewMode, period, explicitChoice)` now states the rule: a period narrows another
+view only when the reader **chose** it. `periodChoice` is set by a click on the control and by
+nothing else; a period restored from storage stays the timeline's zoom. Outside the timeline the
+control shows a chip as pressed only when that choice exists, so what the reader sees is what
+filters. A first click on the chip now chooses it — it used to release a period the control was not
+even showing, because the inferred value happened to equal the span.
+
+### Archiving a card the core gates (#27)
+
+Hermes core refuses `archive_task` without a handoff — a completed event with a summary, a stored
+result, or a named pin — and the drawer sent the call anyway: a toast saying "state/parent gating"
+for a refusal the reader could have resolved. The drawer now asks first, and only when it knows the
+call would be refused: `archiveNeedsHandoff` reads the card, `ArchivePinDialog` takes the reason
+(an empty one is refused locally), and the pin travels to the core. The plugin passes `pin=` only to
+a core whose signature accepts it (`inspect.signature`), so an older core still archives; a refusal
+that is not the gate keeps its generic message, and the gate's own refusal now says what to do.
+Bulk archive sends a pin only for the cards that can prove a handoff, and counts the others.
+
+Also: the macOS archive-path check compares two resolved paths — `/var` is a link to `/private/var`
+— so a move integration test no longer fails on a machine where both paths are the same file.
+
+Tests: 83 core, 81 graph/rest/ws, 56 whiteboard/i18n, 68 backend, UI render 125 checks and hook
+order clean.
+
 # Changelog
 
 ## 1.13.2 — the catalogue's frames are light again
