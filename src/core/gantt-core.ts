@@ -323,6 +323,18 @@ export const TERMINAL_STATUSES = ['done', 'archived'];
 export function isTerminal(status) {
   return TERMINAL_STATUSES.indexOf(status) !== -1;
 }
+/** Whether archiving this card needs a pin from the reader.
+ *
+ * Hermes core refuses `archive_task` unless the task carries a handoff: a completed event
+ * with a substantive summary, a stored result, or a named pin. `done` implies such an event
+ * (the domain will not complete a task without evidence); any other status still needs the
+ * result, or a pin the reader types. Asking first beats sending a call we know is refused.
+ */
+export function archiveNeedsHandoff(task) {
+  if (!task) return true;
+  if (task.status === 'done' || task.status === 'archived') return false;
+  return !String(task.result || '').trim();
+}
 /** Every id reachable from ``rootId`` by following ``children`` (excluding it). */
 export function descendantsOf(tasks, rootId) {
   const adj = new Map();

@@ -85,6 +85,7 @@ import { WS_STATE, canPush } from './core/ws-core'
 import { TitlebarBoardSwitcher, useBandSwitcherPresent } from './ui/TitlebarBoardSwitcher'
 import { NewTaskDialog } from './ui/NewTaskDialog'
 import { MoveTaskDialog } from './ui/MoveTaskDialog'
+import { ArchivePinDialog } from './ui/ArchivePinDialog'
 import { TaskRelations } from './ui/TaskRelations'
 import { ReparentChoiceDialog, MoveUnderDialog, reasonLabel } from './ui/ReparentChooser'
 import { WhiteboardView } from './ui/WhiteboardView'
@@ -111,7 +112,7 @@ const ZOOM_MIN_FACTOR = 0.2
 
 
 import { graphNodes, graphEdges, layoutGraph, lineage as taskLineage, scopeIds, boardScope, scopeCounts, nearestInHalo, SCOPES, NODE_H, NODE_W } from './core/graph-core.ts'
-import { barRange, taskBars, withinPeriod, shortId, matchesSearch, buildRows, treeRows, treeMarks, TREE_INSET, computeDomain, ticks, tickUnit, statusTone, statusIcon, relationsOf, dropCandidates, resolveBoardSlug, isMissingBoardError, DAY, MIN_BAR, lastActivity, relativeAge, hourTickPlan, nowOffset, nowLineX, wheelZoomFactor, maxZoom, clampZoom, runTone, titleParts, PERIOD_TOLERANCE, periodPxPerSec, periodScrollLeft, visibleWindow, matchPeriod, ZOOM_PCT_MIN, ZOOM_PCT_MAX, clampZoomPct, zoomFactorFromPct, zoomPctFromFactor, previewKind, attachmentMime, wheelIntent, neighbourId, hasAttachments } from './core/gantt-core.ts'
+import { barRange, taskBars, withinPeriod, shortId, matchesSearch, buildRows, treeRows, treeMarks, TREE_INSET, computeDomain, ticks, tickUnit, statusTone, statusIcon, relationsOf, dropCandidates, resolveBoardSlug, isMissingBoardError, DAY, MIN_BAR, lastActivity, relativeAge, hourTickPlan, nowOffset, nowLineX, wheelZoomFactor, maxZoom, clampZoom, runTone, titleParts, PERIOD_TOLERANCE, periodPxPerSec, periodScrollLeft, visibleWindow, matchPeriod, ZOOM_PCT_MIN, ZOOM_PCT_MAX, clampZoomPct, zoomFactorFromPct, zoomPctFromFactor, previewKind, attachmentMime, wheelIntent, neighbourId, hasAttachments, archiveNeedsHandoff } from './core/gantt-core.ts'
 
 /** Turn a refused re-parent into a sentence. The bridge may only carry the HTTP
  *  status, so the domain's wording is matched when present and a generic
@@ -3353,6 +3354,16 @@ function TaskDrawer({ taskId, board, onClose, assignees = [], tasks = [], docked
     },
     onError: error => toast('error', String(error?.message || error))
   })
+  // Archiving a card the core would gate: ask for the pin here rather than send a call we
+  // know is refused. Everything else goes straight through, as before.
+  const [archivePinOpen, setArchivePinOpen] = useState(false)
+  const runAction = action => {
+    if (action === 'archive' && archiveNeedsHandoff(data && data.task)) {
+      setArchivePinOpen(true)
+      return
+    }
+    statusMutation.mutate({ action })
+  }
   // The per-task model override. It writes to the task, not to a session: the domain layer applies
   // it on the next dispatch, so a running card can be moved to another model before it is reclaimed.
   const modelMutation = useMutation({
@@ -3572,7 +3583,7 @@ function TaskDrawer({ taskId, board, onClose, assignees = [], tasks = [], docked
                       more.map(a => jsx(DropdownMenuItem, {
                         key: a,
                         className: 'flex items-center gap-2 px-3 py-1.5',
-                        onClick: () => statusMutation.mutate({ action: a }),
+                        onClick: () => runAction(a),
                         children: actionLabel(a)
                       })),
                       jsx(DropdownMenuSeparator, {}),
@@ -3630,7 +3641,7 @@ function TaskDrawer({ taskId, board, onClose, assignees = [], tasks = [], docked
                   key: a,
                   size: 'xs',
                   disabled: statusMutation.isPending,
-                  onClick: () => statusMutation.mutate({ action: a }),
+                  onClick: () => runAction(a),
                   children: actionLabel(a)
                 }))
               ] })
@@ -4083,6 +4094,19 @@ function TaskDrawer({ taskId, board, onClose, assignees = [], tasks = [], docked
         i18n,
         onClose: () => setMoveBoardOpen(false),
         onMove: toBoard => moveMutation.mutateAsync(toBoard)
+      }),
+      // Only reachable through runAction: a card with no handoff asks for the pin the
+      // core records instead of dying on a 409 with nothing to act on.
+      jsx(ArchivePinDialog, {
+        open: archivePinOpen,
+        taskTitle: (data && data.task && data.task.title) || shownId,
+        busy: statusMutation.isPending,
+        i18n,
+        onClose: () => setArchivePinOpen(false),
+        onSubmit: pin => statusMutation.mutate(
+          { action: 'archive', pin },
+          { onSuccess: () => setArchivePinOpen(false) }
+        )
       }),
     // No CLI block in the docked panel: a command has to stay readable, and that panel
     // is narrow by design. The drawer (overlay) and the modal both have the room.
@@ -5789,7 +5813,19 @@ export function KanbanGanttPage() {
                 onClear: () => setSelectedIds(new Set()),
                 onStatus: status => bulkMutation.mutate({ action: status, ids: [...selectedIds] }),
                 onAssign: profile => bulkMutation.mutate({ action: 'assign', ids: [...selectedIds], assignee: profile }),
-                onArchive: () => bulkMutation.mutate({ action: 'archive', ids: [...selectedIds] }),
+                // Bulk archive only takes the cards that can prove a handoff; the rest are
+                // reported, never archived under a pin somebody else never wrote.
+                onArchive: () => {
+                  const ids = [...selectedIds]
+                  const ready = ids.filter(id => {
+                    const row = allTasks.find(t => t.id === id)
+                    return row ? !archiveNeedsHandoff(row) : false
+                  })
+                  const skipped = ids.length - ready.length
+                  if (skipped > 0) toast('warning', i18n.archiveBulkSkipped(skipped))
+                  if (ready.length > 0) bulkMutation.mutate({ action: 'archive', ids: ready })
+                  else setSelectedIds(new Set())
+                },
                 onDelete: () => {
                   if (confirm(i18n.confirmDelete(`${selectedIds.size} tasks`))) {
                     bulkMutation.mutate({ action: 'delete', ids: [...selectedIds] })
